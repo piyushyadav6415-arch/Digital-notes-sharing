@@ -1,0 +1,392 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Primitives
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'piyush.yadav_cs26@gla.ac.in';
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerifiedUser() && hasUserDoc() && userRole() == 'admin');
+    }
+
+    function isReviewerOrAdmin() {
+      return isAdmin() || (isVerifiedUser() && hasUserDoc() && userRole() == 'reviewer');
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'studentId', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'studentId', 'role', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 150
+        && data.studentId is string && data.studentId.size() >= 2 && data.studentId.size() <= 40
+        && data.role is string && (data.role == 'student' || data.role == 'reviewer' || data.role == 'admin')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNote(data) {
+      return data.keys().hasAll([
+          'uploaderId', 'uploaderName', 'course', 'semester', 'subject', 'unit',
+          'title', 'description', 'fileKey', 'fileName', 'fileSize', 'fileSha256',
+          'status', 'downloadCount', 'bookmarkCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uploaderId', 'uploaderName', 'course', 'semester', 'subject', 'unit',
+          'title', 'description', 'fileKey', 'fileName', 'fileSize', 'fileSha256',
+          'status', 'rejectionReason', 'reviewedBy', 'reviewedByName', 'reviewedAt',
+          'downloadCount', 'bookmarkCount', 'createdAt', 'updatedAt'
+        ])
+        && data.uploaderId is string && data.uploaderId.size() >= 1 && data.uploaderId.size() <= 128 && data.uploaderId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uploaderName is string && data.uploaderName.size() >= 2 && data.uploaderName.size() <= 100
+        && data.course is string && data.course.size() >= 2 && data.course.size() <= 80
+        && data.semester is string && data.semester.size() >= 1 && data.semester.size() <= 30
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 60
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
+        && data.fileKey is string && data.fileKey.size() >= 5 && data.fileKey.size() <= 128 && data.fileKey.matches('^[a-zA-Z0-9_.\\-]+$')
+        && data.fileName is string && data.fileName.size() >= 5 && data.fileName.size() <= 200
+        && data.fileSize is int && data.fileSize > 0 && data.fileSize <= 15728640
+        && data.fileSha256 is string && data.fileSha256.size() == 64
+        && data.status is string && (data.status == 'pending' || data.status == 'approved' || data.status == 'rejected')
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 500))
+        && (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 100))
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
+        && data.downloadCount is int && data.downloadCount >= 0
+        && data.bookmarkCount is int && data.bookmarkCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookmark(data) {
+      return data.keys().hasAll(['userId', 'noteId', 'noteTitle', 'noteSubject', 'noteCourse', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'noteId', 'noteTitle', 'noteSubject', 'noteCourse', 'createdAt'])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.noteId is string && data.noteId.size() >= 1 && data.noteId.size() <= 128 && data.noteId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.noteTitle is string && data.noteTitle.size() >= 1 && data.noteTitle.size() <= 160
+        && data.noteSubject is string && data.noteSubject.size() >= 1 && data.noteSubject.size() <= 120
+        && data.noteCourse is string && data.noteCourse.size() >= 1 && data.noteCourse.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDownload(data) {
+      return data.keys().hasAll(['userId', 'noteId', 'noteTitle', 'noteSubject', 'noteCourse', 'downloadedAt'])
+        && data.keys().hasOnly(['userId', 'noteId', 'noteTitle', 'noteSubject', 'noteCourse', 'downloadedAt'])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.noteId is string && data.noteId.size() >= 1 && data.noteId.size() <= 128 && data.noteId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.noteTitle is string && data.noteTitle.size() >= 1 && data.noteTitle.size() <= 160
+        && data.noteSubject is string && data.noteSubject.size() >= 1 && data.noteSubject.size() <= 120
+        && data.noteCourse is string && data.noteCourse.size() >= 1 && data.noteCourse.size() <= 80
+        && data.downloadedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['userId', 'reporterName', 'noteId', 'noteTitle', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'reporterName', 'noteId', 'noteTitle', 'reason', 'details', 'status', 'resolvedBy', 'createdAt', 'updatedAt'])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.reporterName is string && data.reporterName.size() >= 2 && data.reporterName.size() <= 100
+        && data.noteId is string && data.noteId.size() >= 1 && data.noteId.size() <= 128 && data.noteId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.noteTitle is string && data.noteTitle.size() >= 1 && data.noteTitle.size() <= 160
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 120
+        && (!('details' in data) || (data.details is string && data.details.size() <= 1000))
+        && data.status is string && (data.status == 'open' || data.status == 'resolved' || data.status == 'dismissed')
+        && (!('resolvedBy' in data) || (data.resolvedBy is string && data.resolvedBy.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['noteId', 'noteTitle', 'reviewerId', 'reviewerName', 'decision', 'createdAt'])
+        && data.keys().hasOnly(['noteId', 'noteTitle', 'reviewerId', 'reviewerName', 'decision', 'reason', 'createdAt'])
+        && data.noteId is string && data.noteId.size() >= 1 && data.noteId.size() <= 128 && data.noteId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.noteTitle is string && data.noteTitle.size() >= 1 && data.noteTitle.size() <= 160
+        && data.reviewerId is string && data.reviewerId.size() >= 1 && data.reviewerId.size() <= 128 && data.reviewerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.reviewerName is string && data.reviewerName.size() >= 2 && data.reviewerName.size() <= 100
+        && data.decision is string && (data.decision == 'approved' || data.decision == 'rejected')
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 500))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStats(data) {
+      return data.keys().hasAll(['totalNotes', 'totalStudents', 'totalDownloads', 'updatedAt'])
+        && data.keys().hasOnly(['totalNotes', 'totalStudents', 'totalDownloads', 'updatedAt'])
+        && data.totalNotes is int && data.totalNotes >= 0
+        && data.totalStudents is int && data.totalStudents >= 0
+        && data.totalDownloads is int && data.totalDownloads >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------
+
+    // Connection check doc
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Users collection (PII isolated to owner & reviewers/admins)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isReviewerOrAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid)
+        && isVerifiedUser()
+        && isOwner(uid)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && (incoming().role == 'student' || (isBootstrappedAdmin() && incoming().role == 'admin'));
+
+      allow update: if isValidId(uid)
+        && isVerifiedUser()
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'studentId'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role']))
+        );
+
+      allow delete: if false;
+    }
+
+    // Notes collection
+    match /notes/{noteId} {
+      allow get: if isValidId(noteId) && (
+        existing().status == 'approved' ||
+        (isSignedIn() && existing().uploaderId == request.auth.uid) ||
+        isReviewerOrAdmin()
+      );
+
+      allow list: if (
+        existing().status == 'approved' ||
+        (isSignedIn() && existing().uploaderId == request.auth.uid) ||
+        isReviewerOrAdmin()
+      );
+
+      allow create: if isValidId(noteId)
+        && isVerifiedUser()
+        && isValidNote(incoming())
+        && incoming().uploaderId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().downloadCount == 0
+        && incoming().bookmarkCount == 0
+        && !('rejectionReason' in incoming())
+        && !('reviewedBy' in incoming())
+        && !('reviewedByName' in incoming())
+        && !('reviewedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(noteId)
+        && isVerifiedUser()
+        && isValidNote(incoming())
+        && incoming().uploaderId == existing().uploaderId
+        && incoming().fileKey == existing().fileKey
+        && incoming().fileName == existing().fileName
+        && incoming().fileSize == existing().fileSize
+        && incoming().fileSha256 == existing().fileSha256
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Reviewer or Admin approves or rejects note (terminal lock unless Admin)
+          (
+            isReviewerOrAdmin()
+            && (existing().status == 'pending' || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'updatedAt'])
+            && (incoming().status == 'approved' || incoming().status == 'rejected')
+            && incoming().reviewedBy == request.auth.uid
+            && incoming().reviewedAt == request.time
+          ) ||
+          // Action 2: Increment download count on approved note
+          (
+            existing().status == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount', 'updatedAt'])
+            && incoming().downloadCount == existing().downloadCount + 1
+          ) ||
+          // Action 3: Increment or decrement bookmark count on approved note
+          (
+            existing().status == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bookmarkCount', 'updatedAt'])
+            && (
+              incoming().bookmarkCount == existing().bookmarkCount + 1 ||
+              (existing().bookmarkCount > 0 && incoming().bookmarkCount == existing().bookmarkCount - 1)
+            )
+          )
+        );
+
+      allow delete: if isValidId(noteId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().uploaderId == request.auth.uid && existing().status != 'approved')
+      );
+    }
+
+    // Bookmarks collection (ID format: {uid}_{noteId})
+    match /bookmarks/{bookmarkId} {
+      allow get: if isValidId(bookmarkId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+      allow create: if isValidId(bookmarkId)
+        && isVerifiedUser()
+        && isValidBookmark(incoming())
+        && incoming().userId == request.auth.uid
+        && bookmarkId == (request.auth.uid + '_' + incoming().noteId)
+        && exists(/databases/$(database)/documents/notes/$(incoming().noteId))
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(bookmarkId) && isVerifiedUser() && existing().userId == request.auth.uid;
+    }
+
+    // Download history collection
+    match /downloads/{downloadId} {
+      allow get: if isValidId(downloadId) && (
+        (isSignedIn() && existing().userId == request.auth.uid) ||
+        isReviewerOrAdmin()
+      );
+      allow list: if (isSignedIn() && existing().userId == request.auth.uid) || isReviewerOrAdmin();
+
+      allow create: if isValidId(downloadId)
+        && isVerifiedUser()
+        && isValidDownload(incoming())
+        && incoming().userId == request.auth.uid
+        && exists(/databases/$(database)/documents/notes/$(incoming().noteId))
+        && incoming().downloadedAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Content Reports collection
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        (isSignedIn() && existing().userId == request.auth.uid) ||
+        isReviewerOrAdmin()
+      );
+      allow list: if (isSignedIn() && existing().userId == request.auth.uid) || isReviewerOrAdmin();
+
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && isValidReport(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && !('resolvedBy' in incoming())
+        && exists(/databases/$(database)/documents/notes/$(incoming().noteId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(reportId)
+        && isReviewerOrAdmin()
+        && (existing().status == 'open' || isAdmin())
+        && isValidReport(incoming())
+        && incoming().userId == existing().userId
+        && incoming().noteId == existing().noteId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedBy', 'updatedAt'])
+        && (incoming().status == 'resolved' || incoming().status == 'dismissed')
+        && incoming().resolvedBy == request.auth.uid;
+
+      allow delete: if isAdmin();
+    }
+
+    // Review history audit log
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && isReviewerOrAdmin();
+      allow list: if isReviewerOrAdmin();
+
+      allow create: if isValidId(reviewId)
+        && isReviewerOrAdmin()
+        && isValidReview(incoming())
+        && incoming().reviewerId == request.auth.uid
+        && exists(/databases/$(database)/documents/notes/$(incoming().noteId))
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Public platform stats summary
+    match /stats/{statId} {
+      allow get: if isValidId(statId) && statId == 'platform';
+      allow list: if false;
+
+      allow create: if isValidId(statId)
+        && statId == 'platform'
+        && isVerifiedUser()
+        && isValidStats(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(statId)
+        && statId == 'platform'
+        && isVerifiedUser()
+        && isValidStats(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalNotes', 'updatedAt']) &&
+            incoming().totalNotes == existing().totalNotes + 1
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalStudents', 'updatedAt']) &&
+            incoming().totalStudents == existing().totalStudents + 1
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalDownloads', 'updatedAt']) &&
+            incoming().totalDownloads == existing().totalDownloads + 1
+          )
+        );
+
+      allow delete: if false;
+    }
+  }
+}
